@@ -1,0 +1,42 @@
+name: docker-image
+
+# The only distribution channel. Pushes to GHCR only for version tags or a manual run.
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Image version (e.g. 1.0.0)'
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          raw="${{ github.event.inputs.version || github.ref_name }}"; raw="${raw#v}"
+          echo "full=$raw" >> "$GITHUB_OUTPUT"
+          echo "prefix=${raw%%-*}" >> "$GITHUB_OUTPUT"
+          if [[ "$raw" == *-* ]]; then echo "suffix=${raw#*-}" >> "$GITHUB_OUTPUT"; else echo "suffix=" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION_PREFIX=${{ steps.v.outputs.prefix }}
+            VERSION_SUFFIX=${{ steps.v.outputs.suffix }}
+          tags: ghcr.io/${{ github.repository_owner }}/dg-migrate:${{ steps.v.outputs.full }}

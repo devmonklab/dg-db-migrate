@@ -1,0 +1,17 @@
+**/bin
+**/obj
+**/TestResults
+.git
+.github
+.vs
+.vscode
+.idea
+artifacts
+tests
+samples
+docs
+*.md
+**/*.env
+**/.env*
+**/dbmigration.json
+**/*.user

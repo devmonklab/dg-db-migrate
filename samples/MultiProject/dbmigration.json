@@ -1,0 +1,8 @@
+{
+  "provider": "postgresql",
+  "directories": [
+    "./src/Identity/Database",
+    "./src/Ticketing/Persistence/Scripts",
+    "./src/Payment/Infrastructure/SQL"
+  ]
+}

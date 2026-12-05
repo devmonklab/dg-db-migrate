@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'feature/**']
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - run: dotnet restore DG.DbMigrate.slnx
+      - run: dotnet build DG.DbMigrate.slnx -c Release --no-restore
+      - name: Unit + CLI tests
+        run: >
+          dotnet test DG.DbMigrate.slnx -c Release --no-build
+          --filter "FullyQualifiedName!~IntegrationTests"
+      - name: PostgreSQL integration tests (each test creates its own throw-away database)
+        env:
+          DG_TEST_PG_ADMIN_CONNECTION: Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=postgres
+        run: dotnet test tests/DG.DbMigrate.IntegrationTests -c Release --no-build
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t dg-migrate:ci .
+      - run: docker run --rm dg-migrate:ci --version

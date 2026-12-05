@@ -1,0 +1,6 @@
+{
+  "provider": "postgresql",
+  "directories": [
+    "./src/SampleApp/Persistence/Sql"
+  ]
+}

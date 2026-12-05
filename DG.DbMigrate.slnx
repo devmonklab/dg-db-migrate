@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DG.DbMigrate.Core/DG.DbMigrate.Core.csproj" />
+    <Project Path="src/DG.DbMigrate.Infrastructure/DG.DbMigrate.Infrastructure.csproj" />
+    <Project Path="src/DG.DbMigrate.PostgreSql/DG.DbMigrate.PostgreSql.csproj" />
+    <Project Path="src/DG.DbMigrate.Cli/DG.DbMigrate.Cli.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DG.DbMigrate.UnitTests/DG.DbMigrate.UnitTests.csproj" />
+    <Project Path="tests/DG.DbMigrate.IntegrationTests/DG.DbMigrate.IntegrationTests.csproj" />
+    <Project Path="tests/DG.DbMigrate.Cli.Tests/DG.DbMigrate.Cli.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,25 @@
+# Throw-away PostgreSQL plus the migration image. Do not point samples at a shared database.
+#   docker compose run --rm migrate status
+#   docker compose run --rm migrate migrate
+# Use a locally built image with: DG_MIGRATE_IMAGE=dg-migrate:local docker compose run --rm migrate status
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: sample
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sample"]
+      interval: 2s
+      retries: 20
+
+  migrate:
+    image: ${DG_MIGRATE_IMAGE:-ghcr.io/devmonklabs/dg-migrate:1.0.0}
+    working_dir: /work
+    volumes:
+      - .:/work:ro
+    environment:
+      DG_MIGRATION_CONNECTION_STRING: Host=postgres;Database=sample;Username=postgres;Password=postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
