@@ -15,9 +15,8 @@ services:
 
   migrate:
     image: ${DG_MIGRATE_IMAGE:-ghcr.io/devmonklabs/dg-migrate:1.0.0}
-    working_dir: /work
     volumes:
-      - .:/work:ro
+      - .:/work
     environment:
       DG_MIGRATION_CONNECTION_STRING: Host=postgres;Database=sample;Username=postgres;Password=postgres
     depends_on:

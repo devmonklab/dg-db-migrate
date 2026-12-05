@@ -9,6 +9,8 @@ namespace DG.DbMigrate.Core.Execution;
 
 public sealed record MigrationRunResult(MigrationPlan Plan, IReadOnlyList<MigrationFile> Applied, bool DryRun);
 
+public sealed record BaselineResult(IReadOnlyList<MigrationFile> Recorded, bool DryRun);
+
 /// <summary>
 /// Orchestrates discovery, validation, planning, locking and execution. Knows nothing about file
 /// systems, SQL dialects or console output.
@@ -63,5 +65,43 @@ public sealed class MigrationRunner(
         }
 
         return new MigrationRunResult(plan, applied, DryRun: false);
+    }
+
+    /// <summary>
+    /// Adopts a database that already contains the effects of the migrations up to and including
+    /// <paramref name="through"/>: records them as applied without running them. Only allowed while the history is
+    /// empty, so it can never overwrite or reinterpret history written by real runs. Later files run normally.
+    /// </summary>
+    public async Task<BaselineResult> BaselineAsync(long through, bool dryRun, CancellationToken cancellationToken)
+    {
+        var files = await LoadMigrationsAsync(cancellationToken);
+        var toRecord = files.Where(f => f.Version <= through).ToList();
+        if (toRecord.Count == 0)
+        {
+            throw new InvalidConfigurationException($"No migration file has a version up to {through}; nothing to baseline.");
+        }
+
+        await using var session = await database.OpenSessionAsync(cancellationToken);
+
+        if (!dryRun)
+        {
+            await session.AcquireLockAsync(lockTimeout, cancellationToken);
+            await session.EnsureHistoryAsync(cancellationToken);
+        }
+
+        // Read after the lock (real run) so the emptiness check cannot race another runner.
+        var history = await session.GetHistoryAsync(cancellationToken);
+        if (history.Count > 0)
+        {
+            throw new InvalidConfigurationException(
+                $"Baseline refused: the history already has {history.Count} record(s). Baseline is only for a database that has never been migrated by this tool.");
+        }
+
+        if (!dryRun)
+        {
+            await session.BaselineAsync(toRecord, cancellationToken);
+        }
+
+        return new BaselineResult(toRecord, dryRun);
     }
 }

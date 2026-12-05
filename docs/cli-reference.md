@@ -6,18 +6,19 @@ dg-migrate <command> [options]
 
 | Command | Reads DB | Writes DB | Purpose |
 |---|---|---|---|
-| `init` | no | no | Write a minimal `dbmigration.json` and create `./database/migrations`. Refuses to overwrite (exit 1). |
+| `init` | no | no | Write a starter `dbmigration.json` with a placeholder directory. Creates no folders. Refuses to overwrite (exit 1). |
 | `status` | yes | no | Print every migration with its state. Exit 3 if any state blocks execution. |
 | `validate` | yes | no | Same checks as `status`, plus a final consistent/inconsistent verdict. |
 | `validate --files-only` | no | no | Validate names, empty scripts, duplicate versions/descriptions. No connection string needed. |
 | `migrate --dry-run` | yes | no | Print the plan. Takes no lock, creates nothing. Reflects the state *now*; a real run re-plans after taking the lock. |
 | `migrate` | yes | yes | Lock → ensure history → read history → plan → apply sequentially. |
-| `--version` | no | no | Installed package version. |
+| `baseline --through <version>` | yes | yes | Adopt a database that already contains earlier scripts: record every migration with version <= `<version>` as applied **without running its SQL**. Allowed only while the history is empty; all-or-nothing in one transaction; takes the lock. `--dry-run` previews and writes nothing (creates no table). Rows are marked `executed_by = baseline (<user>)`. |
+| `--version` | no | no | Print the tool version (the image tag). |
 | `--help`, `-h` | no | no | Usage. |
 
 Options: `--config <path>`, `--lock-timeout <seconds>` (default 60), `--command-timeout <seconds>` (default 300).
 Timeouts can also be set in `dbmigration.json`; the CLI option wins. `--files-only` is only valid with `validate`,
-`--dry-run` only with `migrate`.
+`--dry-run` only with `migrate` or `baseline`; `--through` is required by, and only valid with, `baseline`.
 
 ## States
 

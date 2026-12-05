@@ -17,6 +17,9 @@ internal static class ConsoleReport
           validate --files-only   Validate files only; no database connection.
           migrate                 Apply pending migrations.
           migrate --dry-run       Show what would be applied; executes nothing.
+          baseline --through <v>  Adopt an existing database: record migrations up to version <v> as already
+                                  applied WITHOUT running them. Only on a database with no history.
+                                  Add --dry-run to preview.
 
         Options:
           --config <path>         Configuration file (default: ./dbmigration.json).

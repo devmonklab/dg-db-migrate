@@ -324,4 +324,57 @@ public sealed class MigrationTests(PostgresFixture pg)
 
     private static string Hash(string content)
         => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content.Replace("\r\n", "\n"))));
+
+    [Fact]
+    public async Task Baseline_adopts_an_existing_database_without_running_old_scripts_and_then_only_new_ones_run()
+    {
+        using var w = await NewAsync();
+        // The database already contains the effects of the first two scripts (they were run by hand long ago).
+        await w.ExecAsync("CREATE TABLE customers (id int PRIMARY KEY, email text); INSERT INTO customers VALUES (1, 'keep@me');");
+        await w.ExecAsync("CREATE TABLE orders (id int PRIMARY KEY);");
+        // Re-running these would fail ("already exists"), proving they are not executed.
+        var first = "CREATE TABLE customers (id int PRIMARY KEY, email text);";
+        w.Add("sql/0001_create_customers.sql", first);
+        w.Add("sql/0002_create_orders.sql", "CREATE TABLE orders (id int PRIMARY KEY);");
+        w.Add("sql/0003_add_orders_total.sql", "ALTER TABLE orders ADD COLUMN total numeric;");
+
+        var dry = await w.RunAsync("baseline", "--through", "2", "--dry-run");
+        Assert.Equal(0, dry.Code);
+        Assert.False(await w.TableExistsAsync("db_migrations"), "dry run must not create the history table");
+
+        var baseline = await w.RunAsync("baseline", "--through", "2");
+        Assert.True(baseline.Code == 0, baseline.Err);
+        Assert.Equal(2, await w.HistoryCountAsync());
+        Assert.Equal(Hash(first), await w.ScalarAsync<string>("SELECT checksum FROM db_migrations WHERE migration_number = 1"));
+        Assert.StartsWith("baseline", await w.ScalarAsync<string>("SELECT executed_by FROM db_migrations WHERE migration_number = 1") ?? "", StringComparison.Ordinal);
+        Assert.Equal("keep@me", await w.ScalarAsync<string>("SELECT email FROM customers WHERE id = 1"));
+
+        var status = await w.RunAsync("status");
+        Assert.Equal(0, status.Code);
+        Assert.Contains("1 pending", status.Out, StringComparison.Ordinal);
+
+        var migrate = await w.RunAsync("migrate");
+        Assert.True(migrate.Code == 0, migrate.Err);
+        Assert.Equal(3, await w.HistoryCountAsync());
+        Assert.Equal(1L, await w.ScalarAsync<long>("SELECT count(*) FROM information_schema.columns WHERE table_name = 'orders' AND column_name = 'total'"));
+        Assert.Equal("keep@me", await w.ScalarAsync<string>("SELECT email FROM customers WHERE id = 1"));
+
+        // Baselined files are protected like any applied file.
+        w.Add("sql/0001_create_customers.sql", first + " -- edited");
+        Assert.Equal(3, (await w.RunAsync("status")).Code);
+    }
+
+    [Fact]
+    public async Task Baseline_is_refused_once_history_exists_and_changes_nothing()
+    {
+        using var w = await NewAsync();
+        w.Add("sql/0001_a.sql", "CREATE TABLE a (id int);");
+        Assert.Equal(0, (await w.RunAsync("migrate")).Code);
+
+        var result = await w.RunAsync("baseline", "--through", "1");
+
+        Assert.Equal(1, result.Code);
+        Assert.Contains("Baseline refused", result.Err, StringComparison.Ordinal);
+        Assert.Equal(1, await w.HistoryCountAsync());
+    }
 }

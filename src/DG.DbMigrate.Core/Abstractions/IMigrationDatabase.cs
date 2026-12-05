@@ -32,4 +32,10 @@ public interface IMigrationSession : IAsyncDisposable
     /// supports it). Requires the lock. Throws <see cref="Exceptions.MigrationExecutionException"/> on failure.
     /// </summary>
     Task ApplyAsync(MigrationFile migration, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records the migrations as already applied WITHOUT executing their SQL, all in one transaction (all or none).
+    /// Requires the lock and an existing history table. Used to adopt a database that already contains their effects.
+    /// </summary>
+    Task BaselineAsync(IReadOnlyList<MigrationFile> migrations, CancellationToken cancellationToken);
 }

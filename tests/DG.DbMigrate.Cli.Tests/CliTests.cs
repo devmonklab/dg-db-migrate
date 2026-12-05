@@ -35,6 +35,8 @@ public sealed class CliTests : IDisposable
         Assert.Equal(("migrate", true, "x/dbmigration.json"), (o.Command, o.DryRun, o.ConfigPath));
         Assert.Equal((TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(9)), (o.LockTimeout, o.CommandTimeout));
         Assert.True(CliOptions.Parse(["validate", "--files-only"]).FilesOnly);
+        var b = CliOptions.Parse(["baseline", "--through=20261203090000", "--dry-run"]);
+        Assert.Equal(("baseline", 20261203090000L, true), (b.Command, b.Through, b.DryRun));
     }
 
     [Theory]
@@ -46,6 +48,10 @@ public sealed class CliTests : IDisposable
     [InlineData("migrate", "--config")]
     [InlineData("migrate", "--lock-timeout", "abc")]
     [InlineData("migrate", "--lock-timeout", "0")]
+    [InlineData("baseline")]
+    [InlineData("baseline", "--through", "abc")]
+    [InlineData("baseline", "--through", "0")]
+    [InlineData("migrate", "--through", "5")]
     public void Rejects_bad_arguments(params string[] args) => Assert.Throws<InvalidConfigurationException>(() => CliOptions.Parse(args));
 
     [Fact]
@@ -89,7 +95,7 @@ public sealed class CliTests : IDisposable
         var text = File.ReadAllText(Path.Combine(_dir, "dbmigration.json"));
         Assert.Contains("\"provider\": \"postgresql\"", text, StringComparison.Ordinal);
         Assert.DoesNotContain("password", text, StringComparison.OrdinalIgnoreCase);
-        Assert.True(Directory.Exists(Path.Combine(_dir, "database", "migrations")));
+        Assert.False(Directory.Exists(Path.Combine(_dir, "database")), "init must not create folders; the developer chooses where the SQL lives");
 
         File.WriteAllText(Path.Combine(_dir, "dbmigration.json"), "{ keep }");
         var second = await RunAsync(["init"]);

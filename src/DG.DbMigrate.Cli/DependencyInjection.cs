@@ -34,6 +34,7 @@ internal static class DependencyInjection
         services.AddTransient<StatusCommand>();
         services.AddTransient<ValidateCommand>();
         services.AddTransient<MigrateCommand>();
+        services.AddTransient<BaselineCommand>();
 
         return services.BuildServiceProvider();
     }

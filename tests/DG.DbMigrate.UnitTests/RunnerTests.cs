@@ -30,6 +30,7 @@ public class RunnerTests
                 db.Calls.Add("apply:" + m.Version);
                 return m.Description == db.FailOn ? throw new MigrationExecutionException(m, new InvalidOperationException("boom")) : Task.CompletedTask;
             }
+            public Task BaselineAsync(IReadOnlyList<MigrationFile> m, CancellationToken ct) { db.Calls.Add("baseline:" + string.Join(",", m.Select(x => x.Version))); return Task.CompletedTask; }
             public ValueTask DisposeAsync() { db.Calls.Add("dispose"); return ValueTask.CompletedTask; }
         }
 
@@ -89,4 +90,35 @@ public class RunnerTests
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Runner(new Source(Script("0001_a.sql")), new FakeDb()).MigrateAsync(false, cts.Token));
     }
+
+    [Fact]
+    public async Task Baseline_records_only_versions_up_to_the_limit_without_applying_and_never_runs_sql()
+    {
+        var db = new FakeDb();
+        var result = await Runner(new Source(Script("0001_a.sql"), Script("0002_b.sql"), Script("0003_c.sql")), db).BaselineAsync(2, false, default);
+        Assert.Equal(["open", "lock", "ensure", "history", "baseline:1,2", "dispose"], db.Calls);
+        Assert.Equal([1L, 2L], result.Recorded.Select(f => f.Version));
+    }
+
+    [Fact]
+    public async Task Baseline_dry_run_does_not_lock_or_write()
+    {
+        var db = new FakeDb();
+        var result = await Runner(new Source(Script("0001_a.sql")), db).BaselineAsync(1, true, default);
+        Assert.Equal(["open", "history", "dispose"], db.Calls);
+        Assert.True(result.DryRun);
+    }
+
+    [Fact]
+    public async Task Baseline_is_refused_when_history_already_exists()
+    {
+        var db = new FakeDb(Applied(File(1, "a")));
+        var ex = await Assert.ThrowsAsync<InvalidConfigurationException>(() => Runner(new Source(Script("0001_a.sql")), db).BaselineAsync(1, false, default));
+        Assert.Contains("Baseline refused", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(db.Calls, c => c.StartsWith("baseline", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Baseline_with_no_file_at_or_below_the_limit_is_rejected()
+        => await Assert.ThrowsAsync<InvalidConfigurationException>(() => Runner(new Source(Script("0005_a.sql")), new FakeDb()).BaselineAsync(2, false, default));
 }

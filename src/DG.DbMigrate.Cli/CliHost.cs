@@ -45,6 +45,7 @@ internal static class CliHost
             {
                 "status" => await services.GetRequiredService<StatusCommand>().ExecuteAsync(cancellationToken),
                 "validate" => await services.GetRequiredService<ValidateCommand>().ExecuteAsync(options, cancellationToken),
+                "baseline" => await services.GetRequiredService<BaselineCommand>().ExecuteAsync(options, cancellationToken),
                 _ => await services.GetRequiredService<MigrateCommand>().ExecuteAsync(options, cancellationToken),
             };
         }

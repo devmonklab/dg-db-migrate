@@ -10,9 +10,10 @@ internal sealed record CliOptions(
     bool Help,
     bool Version,
     TimeSpan? LockTimeout,
-    TimeSpan? CommandTimeout)
+    TimeSpan? CommandTimeout,
+    long? Through)
 {
-    public static readonly string[] Commands = ["init", "status", "validate", "migrate"];
+    public static readonly string[] Commands = ["init", "status", "validate", "migrate", "baseline"];
 
     /// <exception cref="InvalidConfigurationException">The arguments are not valid.</exception>
     public static CliOptions Parse(string[] args)
@@ -20,6 +21,7 @@ internal sealed record CliOptions(
         string? command = null, config = null;
         bool filesOnly = false, dryRun = false, help = false, version = false;
         TimeSpan? lockTimeout = null, commandTimeout = null;
+        long? through = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -40,6 +42,7 @@ internal sealed record CliOptions(
                 case "--config": config = Value(); break;
                 case "--files-only": filesOnly = true; break;
                 case "--dry-run": dryRun = true; break;
+                case "--through": through = long.TryParse(Value(), out var v) && v > 0 ? v : throw new InvalidConfigurationException("Option '--through' requires a positive whole version number."); break;
                 case "--lock-timeout": lockTimeout = Seconds(arg, Value()); break;
                 case "--command-timeout": commandTimeout = Seconds(arg, Value()); break;
                 case var _ when arg.StartsWith('-'):
@@ -65,12 +68,22 @@ internal sealed record CliOptions(
             throw new InvalidConfigurationException("--files-only is only valid with 'validate'.");
         }
 
-        if (dryRun && command != "migrate")
+        if (dryRun && command is not ("migrate" or "baseline"))
         {
-            throw new InvalidConfigurationException("--dry-run is only valid with 'migrate'.");
+            throw new InvalidConfigurationException("--dry-run is only valid with 'migrate' or 'baseline'.");
         }
 
-        return new CliOptions(command, config, filesOnly, dryRun, help, version, lockTimeout, commandTimeout);
+        if (command == "baseline" && through is null)
+        {
+            throw new InvalidConfigurationException("'baseline' requires --through <version>: the last migration version that is already applied in the database.");
+        }
+
+        if (through is not null && command != "baseline")
+        {
+            throw new InvalidConfigurationException("--through is only valid with 'baseline'.");
+        }
+
+        return new CliOptions(command, config, filesOnly, dryRun, help, version, lockTimeout, commandTimeout, through);
     }
 
     private static TimeSpan Seconds(string option, string value)

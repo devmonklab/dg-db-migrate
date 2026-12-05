@@ -94,6 +94,26 @@ internal sealed class PostgreSqlMigrationSession : IMigrationSession
         }
     }
 
+    public async Task BaselineAsync(IReadOnlyList<MigrationFile> migrations, CancellationToken cancellationToken)
+    {
+        RequireLock();
+        if (!_historyEnsured)
+        {
+            throw new InvalidOperationException("EnsureHistoryAsync must be called before BaselineAsync.");
+        }
+
+        await GuardAsync(async () =>
+        {
+            await using var transaction = await _connection.BeginTransactionAsync(cancellationToken);
+            foreach (var migration in migrations)
+            {
+                await _history.InsertAsync(transaction, migration, 0, cancellationToken, baseline: true);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+        });
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_lockHeld && _connection.State == System.Data.ConnectionState.Open)

@@ -8,8 +8,9 @@ internal sealed class InitCommand(TextWriter output)
     private const string Template = """
         {
           "provider": "postgresql",
+          // Folders that contain your .sql migrations, relative to this file. Replace the placeholder.
           "directories": [
-            "./database/migrations"
+            "./path/to/your/sql"
           ]
         }
 
@@ -23,12 +24,10 @@ internal sealed class InitCommand(TextWriter output)
             throw new InvalidConfigurationException($"'{path}' already exists; init never overwrites an existing configuration.");
         }
 
-        var configDirectory = Path.GetDirectoryName(path)!;
-        Directory.CreateDirectory(Path.Combine(configDirectory, "database", "migrations"));
         File.WriteAllText(path, Template);
 
         output.WriteLine($"Created {path}");
-        output.WriteLine("Next: edit 'directories' if needed, set DG_MIGRATION_CONNECTION_STRING, then run 'dg-migrate validate --files-only'.");
+        output.WriteLine("Next: set 'directories' to the folders that contain your SQL, set DG_MIGRATION_CONNECTION_STRING, then run 'dg-migrate validate --files-only'.");
         return ExitCodes.Success;
     }
 }
