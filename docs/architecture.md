@@ -12,7 +12,7 @@ Cli ───────────► Core ◄──────────�
 |---|---|---|
 | `DG.DbMigrate.Core` | Models, parsing, checksum, validation, planning, runner, ports (`IMigrationSource`, `IMigrationDatabase`, `IMigrationSession`), exceptions. No Npgsql, no file system. | `Microsoft.Extensions.Logging.Abstractions` only |
 | `DG.DbMigrate.Infrastructure` | `dbmigration.json` loading, `FileSystemMigrationSource`. | Core |
-| `DG.DbMigrate.PostgreSql` | `PostgreSqlMigrationDatabase`/`Session`, `HistoryStore`, `MigrationExecutor`. | Core, Npgsql |
+| `DG.DbMigrate.PostgreSql` | `PostgreSqlMigrationDatabase`/`Session`, `HistoryStore`, `MigrationExecutor`, `Schema/` (reference database, snapshot, repair, reconcile). | Core, Npgsql |
 | `DG.DbMigrate.Cli` | Argument parsing, commands, output, exit codes, composition root (`DependencyInjection.cs`). Packs as the `dg-migrate` tool. | all |
 
 `ArchitectureTests` fails the build if Core references a provider, Infrastructure or the CLI.
@@ -23,7 +23,9 @@ Cli ───────────► Core ◄──────────�
 load config → read + validate files (immutable snapshot with checksums)
 → open session (1 connection) → acquire advisory lock → create history table if needed
 → read history (same connection, after the lock) → plan → blocked? exit 3
-→ for each pending, ascending: BEGIN; run SQL; INSERT history; COMMIT
+→ check drift in already-applied objects (reference database) and repair what is safe
+→ for each pending, ascending: BEGIN; run SQL; INSERT history; COMMIT  (objects exist? reconcile, see Schema folder)
+→ check drift against the full file set; report extras
 → release lock, close connection
 ```
 

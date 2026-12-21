@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using DG.DbMigrate.Core.Abstractions;
 using DG.DbMigrate.Core.Exceptions;
 using DG.DbMigrate.Core.Models;
+using DG.DbMigrate.PostgreSql.Schema;
 using Npgsql;
 
 namespace DG.DbMigrate.PostgreSql;
@@ -17,11 +18,14 @@ internal sealed class PostgreSqlMigrationSession : IMigrationSession
     private readonly NpgsqlConnection _connection;
     private readonly PostgreSqlHistoryStore _history;
     private readonly PostgreSqlMigrationExecutor _executor;
+    private readonly string _connectionString;
+    private ReferenceDatabase? _reference;
     private bool _lockHeld;
     private bool _historyEnsured;
 
-    public PostgreSqlMigrationSession(NpgsqlConnection connection)
+    public PostgreSqlMigrationSession(NpgsqlConnection connection, string connectionString)
     {
+        _connectionString = connectionString;
         _connection = connection;
         _history = new PostgreSqlHistoryStore(connection);
         _executor = new PostgreSqlMigrationExecutor(connection, _history);
@@ -70,7 +74,7 @@ internal sealed class PostgreSqlMigrationSession : IMigrationSession
         _historyEnsured = true;
     }
 
-    public async Task ApplyAsync(MigrationFile migration, CancellationToken cancellationToken)
+    public async Task<bool> ApplyAsync(MigrationFile migration, IReadOnlyList<MigrationFile> migrations, CancellationToken cancellationToken)
     {
         RequireLock();
         if (!_historyEnsured)
@@ -80,7 +84,24 @@ internal sealed class PostgreSqlMigrationSession : IMigrationSession
 
         try
         {
-            await _executor.ExecuteAsync(migration, cancellationToken);
+            try
+            {
+                await _executor.ExecuteAsync(migration, cancellationToken);
+                return false;
+            }
+            catch (PostgresException ex) when (MigrationReconciler.Applies(ex))
+            {
+                var index = migrations.TakeWhile(m => m.Version < migration.Version).Count();
+                try
+                {
+                    await new MigrationReconciler(_connection, _history).ReconcileAsync(migration, await ReferenceAsync(migrations, cancellationToken), index, cancellationToken);
+                    return true;
+                }
+                catch (InvalidOperationException why)
+                {
+                    throw new InvalidOperationException($"{ex.MessageText}; {why.Message}", ex);
+                }
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -92,6 +113,46 @@ internal sealed class PostgreSqlMigrationSession : IMigrationSession
 
             throw new MigrationExecutionException(migration, ex);
         }
+    }
+
+    public async Task<SchemaCheck> CheckSchemaAsync(IReadOnlyList<MigrationFile> migrations, int appliedCount, CancellationToken cancellationToken)
+    {
+        RequireLock();
+        return await GuardAsync(async () =>
+        {
+            var reference = await ReferenceAsync(migrations, cancellationToken);
+            var expected = await reference.GetAsync(appliedCount, cancellationToken);
+            if (expected is null)
+            {
+                return new SchemaCheck([], reference.Failure);
+            }
+
+            // Whatever a pending file changes may already have been run by hand; leave it to that file.
+            var final = await reference.GetAsync(migrations.Count, cancellationToken) ?? expected;
+            var settled = expected
+                .Where(e => final.TryGetValue(e.Key, out var later) && later.Def == e.Value.Def)
+                .ToDictionary(e => e.Key, e => e.Value);
+
+            var drifts = await SchemaRepair.RunAsync(_connection, null, settled, expected, cancellationToken);
+            if (appliedCount == migrations.Count)
+            {
+                drifts.AddRange(await SchemaRepair.ExtrasAsync(_connection, expected, cancellationToken));
+            }
+
+            return new SchemaCheck(drifts);
+        });
+    }
+
+    private async Task<ReferenceDatabase> ReferenceAsync(IReadOnlyList<MigrationFile> migrations, CancellationToken cancellationToken)
+    {
+        if (_reference is null)
+        {
+            await using var command = new NpgsqlCommand("SHOW search_path", _connection);
+            var searchPath = (string)(await command.ExecuteScalarAsync(cancellationToken))!;
+            _reference = new ReferenceDatabase(_connectionString, searchPath, migrations);
+        }
+
+        return _reference;
     }
 
     public async Task BaselineAsync(IReadOnlyList<MigrationFile> migrations, CancellationToken cancellationToken)
@@ -107,7 +168,7 @@ internal sealed class PostgreSqlMigrationSession : IMigrationSession
             await using var transaction = await _connection.BeginTransactionAsync(cancellationToken);
             foreach (var migration in migrations)
             {
-                await _history.InsertAsync(transaction, migration, 0, cancellationToken, baseline: true);
+                await _history.InsertAsync(transaction, migration, 0, cancellationToken, "baseline");
             }
 
             await transaction.CommitAsync(cancellationToken);
@@ -128,6 +189,11 @@ internal sealed class PostgreSqlMigrationSession : IMigrationSession
             {
                 // Closing the unpooled connection below ends the session, which releases the lock anyway.
             }
+        }
+
+        if (_reference is not null)
+        {
+            await _reference.DisposeAsync();
         }
 
         await _connection.DisposeAsync();

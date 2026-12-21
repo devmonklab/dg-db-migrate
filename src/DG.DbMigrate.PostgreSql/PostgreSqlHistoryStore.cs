@@ -56,7 +56,7 @@ internal sealed class PostgreSqlHistoryStore(NpgsqlConnection connection)
         return rows;
     }
 
-    public async Task InsertAsync(NpgsqlTransaction transaction, MigrationFile migration, long elapsedMs, CancellationToken cancellationToken, bool baseline = false)
+    public async Task InsertAsync(NpgsqlTransaction transaction, MigrationFile migration, long elapsedMs, CancellationToken cancellationToken, string? marker = null)
     {
         await using var command = new NpgsqlCommand($"""
             INSERT INTO {TableName} (migration_number, migration_name, checksum, status, execution_time_ms, executed_by, tool_version)
@@ -67,8 +67,8 @@ internal sealed class PostgreSqlHistoryStore(NpgsqlConnection connection)
         command.Parameters.AddWithValue("checksum", migration.Checksum);
         command.Parameters.AddWithValue("elapsed", elapsedMs);
         var user = string.IsNullOrEmpty(Environment.UserName) ? "system" : Environment.UserName;
-        // A baselined row is recorded, not executed; executed_by makes that visible in the frozen schema.
-        command.Parameters.AddWithValue("executedBy", baseline ? $"baseline ({user})" : user);
+        // Baselined and reconciled rows were not simply executed; executed_by makes that visible in the frozen schema.
+        command.Parameters.AddWithValue("executedBy", marker is null ? user : $"{marker} ({user})");
         command.Parameters.AddWithValue("toolVersion", Core.ToolVersion.Current);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }

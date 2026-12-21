@@ -21,9 +21,23 @@ internal sealed class MigrateCommand(MigrationRunner runner, TextWriter output)
             return ExitCodes.Success;
         }
 
-        output.WriteLine(result.Applied.Count == 0
-            ? "Database is up to date."
-            : $"Applied {result.Applied.Count} migration(s).");
-        return ExitCodes.Success;
+        if (result.Failure is null)
+        {
+            output.WriteLine(result.Applied.Count == 0
+                ? "Database is up to date."
+                : $"Applied {result.Applied.Count} migration(s).");
+        }
+
+        ConsoleReport.WriteSummary(output, result);
+
+        // CliHost prints the error and picks the exit code, as for any failed migration.
+        if (result.Failure is not null)
+        {
+            throw result.Failure;
+        }
+
+        return result.Schema.Drifts.Any(d => d is { Resolved: false, Blocking: true })
+            ? ExitCodes.IntegrityViolation
+            : ExitCodes.Success;
     }
 }

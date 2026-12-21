@@ -7,7 +7,16 @@ using Microsoft.Extensions.Logging;
 
 namespace DG.DbMigrate.Core.Execution;
 
-public sealed record MigrationRunResult(MigrationPlan Plan, IReadOnlyList<MigrationFile> Applied, bool DryRun);
+/// <summary>What one run did. <see cref="Applied"/> holds both executed and reconciled files.</summary>
+public sealed record MigrationRunResult(MigrationPlan Plan, IReadOnlyList<MigrationFile> Applied, bool DryRun)
+{
+    public int Reconciled { get; init; }
+
+    public SchemaCheck Schema { get; init; } = SchemaCheck.Empty;
+
+    /// <summary>Set when a migration failed; the run stopped there.</summary>
+    public MigrationExecutionException? Failure { get; init; }
+}
 
 public sealed record BaselineResult(IReadOnlyList<MigrationFile> Recorded, bool DryRun);
 
@@ -55,16 +64,45 @@ public sealed class MigrationRunner(
         }
 
         var applied = new List<MigrationFile>();
+        var reconciled = 0;
+        var alreadyApplied = files.Count - plan.Pending.Count;
+
+        // Repair drift first: a pending migration may depend on something that was removed by hand.
+        var before = alreadyApplied > 0 && plan.Pending.Count > 0
+            ? await session.CheckSchemaAsync(files, alreadyApplied, cancellationToken)
+            : SchemaCheck.Empty;
+        var repaired = before.Drifts.Where(d => d.Resolved).ToList();
+
         foreach (var migration in plan.Pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
             logger.LogInformation("Applying {File} ...", migration.FileName);
-            await session.ApplyAsync(migration, cancellationToken);
+            try
+            {
+                if (await session.ApplyAsync(migration, files, cancellationToken))
+                {
+                    reconciled++;
+                    logger.LogInformation("Reconciled {File}: its objects already existed and were verified.", migration.FileName);
+                }
+                else
+                {
+                    logger.LogInformation("Applied {File}.", migration.FileName);
+                }
+            }
+            catch (MigrationExecutionException ex)
+            {
+                return new MigrationRunResult(plan, applied, DryRun: false) { Reconciled = reconciled, Schema = new(repaired), Failure = ex };
+            }
+
             applied.Add(migration);
-            logger.LogInformation("Applied {File}.", migration.FileName);
         }
 
-        return new MigrationRunResult(plan, applied, DryRun: false);
+        var after = await session.CheckSchemaAsync(files, files.Count, cancellationToken);
+        return new MigrationRunResult(plan, applied, DryRun: false)
+        {
+            Reconciled = reconciled,
+            Schema = after with { Drifts = [.. repaired, .. after.Drifts] },
+        };
     }
 
     /// <summary>

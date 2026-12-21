@@ -25,11 +25,12 @@ public class RunnerTests
             public Task<IReadOnlyList<AppliedMigration>> GetHistoryAsync(CancellationToken ct) { db.Calls.Add("history"); return Task.FromResult<IReadOnlyList<AppliedMigration>>(db.History); }
             public Task AcquireLockAsync(TimeSpan t, CancellationToken ct) { db.Calls.Add("lock"); return Task.CompletedTask; }
             public Task EnsureHistoryAsync(CancellationToken ct) { db.Calls.Add("ensure"); return Task.CompletedTask; }
-            public Task ApplyAsync(MigrationFile m, CancellationToken ct)
+            public Task<bool> ApplyAsync(MigrationFile m, IReadOnlyList<MigrationFile> all, CancellationToken ct)
             {
                 db.Calls.Add("apply:" + m.Version);
-                return m.Description == db.FailOn ? throw new MigrationExecutionException(m, new InvalidOperationException("boom")) : Task.CompletedTask;
+                return m.Description == db.FailOn ? throw new MigrationExecutionException(m, new InvalidOperationException("boom")) : Task.FromResult(false);
             }
+            public Task<SchemaCheck> CheckSchemaAsync(IReadOnlyList<MigrationFile> all, int applied, CancellationToken ct) => Task.FromResult(SchemaCheck.Empty);
             public Task BaselineAsync(IReadOnlyList<MigrationFile> m, CancellationToken ct) { db.Calls.Add("baseline:" + string.Join(",", m.Select(x => x.Version))); return Task.CompletedTask; }
             public ValueTask DisposeAsync() { db.Calls.Add("dispose"); return ValueTask.CompletedTask; }
         }
@@ -70,8 +71,9 @@ public class RunnerTests
     public async Task Failure_stops_later_migrations()
     {
         var db = new FakeDb { FailOn = "b" };
-        await Assert.ThrowsAsync<MigrationExecutionException>(() =>
-            Runner(new Source(Script("0001_a.sql"), Script("0002_b.sql"), Script("0003_c.sql")), db).MigrateAsync(false, default));
+        var result = await Runner(new Source(Script("0001_a.sql"), Script("0002_b.sql"), Script("0003_c.sql")), db).MigrateAsync(false, default);
+        Assert.Equal(2, result.Failure?.Migration.Version);
+        Assert.Single(result.Applied);
         Assert.Equal(["apply:1", "apply:2"], db.Calls.Where(c => c.StartsWith("apply", StringComparison.Ordinal)));
     }
 

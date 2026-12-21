@@ -6,11 +6,12 @@ Product: **DG Database Migration Tool** — `dg-migrate`, distributed as the Doc
 ## Rules
 
 - Keep it small: SQL-first, forward-only, PostgreSQL first. Out of scope: other providers, undo/repeatable migrations,
-  schema diff, GUI, public library API, plugin loading, CQRS/MediatR/EF Core/generic repositories.
+  GUI, public library API, plugin loading, CQRS/MediatR/EF Core/generic repositories.
 - Dependency direction: Core ← Infrastructure, PostgreSql ← Cli. Core must not reference Npgsql, the file system layer or the CLI
   (`ArchitectureTests` enforce it). No Npgsql types in Core signatures.
 - Safety invariants (do not weaken): the lock, history reads and migration SQL share one session; plan only after the lock;
-  each migration + history row in one transaction; read-only commands never write; no automatic retry or history repair;
+  each migration + history row in one transaction; read-only commands never write; history rows are never edited or deleted;
+  a script that was run by hand is recorded only after every effect is verified; drift repair never drops or truncates anything;
   connection strings/credentials never printed, logged or written to files.
 - Checksum algorithm and `db_migrations` schema are frozen for compatibility (see `MigrationChecksum`, `PostgreSqlHistoryStore`).
 - Rules live in one place: file rules in `MigrationValidator`, state rules in `MigrationPlanner`, exit codes in `ExitCodes`.

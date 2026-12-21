@@ -11,7 +11,7 @@ dg-migrate <command> [options]
 | `validate` | yes | no | Same checks as `status`, plus a final consistent/inconsistent verdict. |
 | `validate --files-only` | no | no | Validate names, empty scripts, duplicate versions/descriptions. No connection string needed. |
 | `migrate --dry-run` | yes | no | Print the plan. Takes no lock, creates nothing. Reflects the state *now*; a real run re-plans after taking the lock. |
-| `migrate` | yes | yes | Lock → ensure history → read history → plan → apply sequentially. |
+| `migrate` | yes | yes | Lock → ensure history → read history → plan → apply or reconcile sequentially → check schema drift. |
 | `baseline --through <version>` | yes | yes | Adopt a database that already contains earlier scripts: record every migration with version <= `<version>` as applied **without running its SQL**. Allowed only while the history is empty; all-or-nothing in one transaction; takes the lock. `--dry-run` previews and writes nothing (creates no table). Rows are marked `executed_by = baseline (<user>)`. |
 | `--version` | no | no | Print the tool version (the image tag). |
 | `--help`, `-h` | no | no | Usage. |
@@ -35,9 +35,41 @@ Fixing OutOfOrder after parallel branches: rename your *unapplied* file to a fre
 (`git mv 20261201100000_x.sql 20261203160000_x.sql`), re-run `validate`. Never renumber a migration that has already been
 applied anywhere. Never edit an applied file; add a new migration instead.
 
+## Manually applied scripts and schema drift
+
+`migrate` compares the database with a **reference schema**: your migration files replayed into a temporary
+`dg_migrate_ref_*` database on the same server, dropped afterwards. The role needs `CREATEDB`. Without it, or when the
+files do not run on an empty database, migrations still apply and the run reports *Success with warnings* with the reason.
+
+**Script already run by hand.** When a pending script fails because its objects already exist, it is replayed statement by
+statement in one transaction. It is recorded (`executed_by` = `reconciled (...)`) only if every object it defines is then
+present and equal; missing pieces are added. Otherwise nothing changes and the run exits 4.
+
+**Drift.** Objects the files define but the database lacks or changed:
+
+| Found | Action |
+|---|---|
+| Missing column, index, constraint, view, function, trigger | recreated; a restored column or table does **not** get its old data back |
+| Missing table | recreated empty |
+| Changed default or nullability | restored (`NOT NULL` only if no row is null) |
+| Narrower column type (`int` for `bigint`, shorter `varchar`) | widened |
+| Wider column type; extra tables, columns, indexes, constraints | preserved, warning |
+| Possible rename, missing key column, other type or definition change | reported as blocking, exit 3 |
+
+Nothing is ever dropped or truncated.
+
+**Limits**
+- A script containing `INSERT`, `UPDATE`, `DELETE`, `DO` or other non-schema statements is never adopted automatically.
+- A hand-run script that raises no "already exists" error (only data statements, or only `IF NOT EXISTS`) is simply run
+  again. Without a unique constraint, data statements duplicate rows.
+- Partitioned tables, generated non-identity columns and standalone sequences are reported, not rebuilt.
+- Enum labels, grants, ownership, comments, row-level security and policies are not repaired; most are not compared.
+- Files that change server-wide objects (roles, databases) disable the drift check.
+- `status`, `validate` and `--dry-run` stay read-only and do not check for drift.
+
 ## Exit codes
 
-`0` success · `1` invalid arguments or configuration · `2` migration files invalid · `3` history integrity violation ·
+`0` success · `1` invalid arguments or configuration · `2` migration files invalid · `3` history integrity violation or blocking schema drift ·
 `4` migration execution failed · `5` lock timeout · `6` database connection failed or lost · `7` cancelled (Ctrl+C) ·
 `10` unexpected error. Mapping lives in one place: `src/DG.DbMigrate.Cli/ExitCodes.cs`.
 

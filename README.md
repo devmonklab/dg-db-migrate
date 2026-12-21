@@ -35,7 +35,7 @@ New to the tool? Follow the **[step-by-step guide](docs/step-by-step.md)**, or r
    | `status` | applied / pending / problems (read-only) |
    | `validate` | files + history consistency (read-only) |
    | `migrate --dry-run` | what would run (read-only) |
-   | `migrate` | apply pending migrations |
+   | `migrate` | apply pending migrations, adopt ones run by hand, check for [schema drift](docs/cli-reference.md#manually-applied-scripts-and-schema-drift) |
    | `baseline --through <version>` | adopt an existing database: record old scripts as applied without running them |
    | `--version`, `--help` | tool version, built-in usage |
 
@@ -47,7 +47,7 @@ New to the tool? Follow the **[step-by-step guide](docs/step-by-step.md)**, or r
 
 - All directories are merged into one list; versions must be globally unique and are ordered **numerically**.
 - An applied migration whose file changed (**Modified**), disappeared (**Missing**), or an unapplied one older than the
-  newest applied (**OutOfOrder**) blocks the run with exit code 3. Nothing is silently repaired.
+  newest applied (**OutOfOrder**) blocks the run with exit code 3. History is never silently edited.
 - Each migration and its history row commit in one transaction. A failure rolls back that migration only; earlier ones
   stay committed and later ones do not run. Re-running resumes from committed history.
 - A database-wide advisory lock on the same connection serialises concurrent runners.

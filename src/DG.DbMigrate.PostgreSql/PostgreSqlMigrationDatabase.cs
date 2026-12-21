@@ -39,7 +39,7 @@ public sealed class PostgreSqlMigrationDatabase : IMigrationDatabase
         try
         {
             await connection.OpenAsync(cancellationToken);
-            return new PostgreSqlMigrationSession(connection);
+            return new PostgreSqlMigrationSession(connection, _connectionString);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -30,8 +30,18 @@ public interface IMigrationSession : IAsyncDisposable
     /// <summary>
     /// Executes the migration and records it in history atomically (one transaction where the provider
     /// supports it). Requires the lock. Throws <see cref="Exceptions.MigrationExecutionException"/> on failure.
+    /// When its objects already exist the provider may instead verify and complete them;
+    /// <paramref name="migrations"/> (all files, in order) define the expected schema.
+    /// Returns true when the migration was reconciled that way rather than simply executed.
     /// </summary>
-    Task ApplyAsync(MigrationFile migration, CancellationToken cancellationToken);
+    Task<bool> ApplyAsync(MigrationFile migration, IReadOnlyList<MigrationFile> migrations, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Compares the database with the schema the first <paramref name="appliedCount"/> files define, repairs what can be
+    /// repaired without destroying anything and reports every difference. Objects later files change are left alone.
+    /// Requires the lock.
+    /// </summary>
+    Task<SchemaCheck> CheckSchemaAsync(IReadOnlyList<MigrationFile> migrations, int appliedCount, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records the migrations as already applied WITHOUT executing their SQL, all in one transaction (all or none).
