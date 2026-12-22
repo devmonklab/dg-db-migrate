@@ -91,7 +91,7 @@ public sealed class MigrationRunner(
             }
             catch (MigrationExecutionException ex)
             {
-                return new MigrationRunResult(plan, applied, DryRun: false) { Reconciled = reconciled, Schema = new(repaired), Failure = ex };
+                return new MigrationRunResult(plan, applied, DryRun: false) { Reconciled = reconciled, Schema = new(repaired, before.SkippedReason), Failure = ex };
             }
 
             applied.Add(migration);
@@ -101,7 +101,7 @@ public sealed class MigrationRunner(
         return new MigrationRunResult(plan, applied, DryRun: false)
         {
             Reconciled = reconciled,
-            Schema = after with { Drifts = [.. repaired, .. after.Drifts] },
+            Schema = after with { Drifts = [.. repaired, .. after.Drifts], SkippedReason = after.SkippedReason ?? before.SkippedReason },
         };
     }
 

@@ -51,14 +51,26 @@ internal sealed class ReferenceDatabase(string connectionString, string searchPa
                 }
 
                 var file = files[_replayed];
-                if (SqlStatements.TouchesCluster(file.Content))
+                var statements = SqlStatements.Split(file.Content);
+
+                // One transaction per file, as the real run does (LOCK TABLE, ON COMMIT DROP need it).
+                await using var transaction = await _connection.BeginTransactionAsync(cancellationToken);
+                if (statements.Any(SqlStatements.TouchesCluster))
                 {
-                    Failure = $"{file.FileName} changes server-wide objects, so it cannot be replayed in a reference database";
-                    return null;
+                    // Roles, databases and the like are never created on the server from here; the database-local rest is replayed.
+                    foreach (var statement in statements.Where(s => !SqlStatements.TouchesCluster(s)))
+                    {
+                        await using var local = new NpgsqlCommand(statement, _connection, transaction);
+                        await local.ExecuteNonQueryAsync(cancellationToken);
+                    }
+                }
+                else
+                {
+                    await using var command = new NpgsqlCommand(file.Content, _connection, transaction);
+                    await command.ExecuteNonQueryAsync(cancellationToken);
                 }
 
-                await using var command = new NpgsqlCommand(file.Content, _connection);
-                await command.ExecuteNonQueryAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
                 _replayed++;
             }
         }

@@ -63,9 +63,11 @@ internal static class ConsoleReport
         output.WriteLine($"Pending migrations:            {total - applied - failed}");
         output.WriteLine($"Failed migrations:             {failed}");
         output.WriteLine();
-        output.WriteLine($"Schema drifts detected:        {drifts.Count}");
-        output.WriteLine($"Schema drifts resolved:        {drifts.Count - unresolved}");
-        output.WriteLine($"Unresolved schema drifts:      {unresolved}");
+        // An unavailable check must not read as "no drift".
+        var n = (int count) => skipped is not null && drifts.Count == 0 ? "not checked" : count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        output.WriteLine($"Schema drifts detected:        {n(drifts.Count)}");
+        output.WriteLine($"Schema drifts resolved:        {n(drifts.Count - unresolved)}");
+        output.WriteLine($"Unresolved schema drifts:      {n(unresolved)}");
         output.WriteLine();
         output.WriteLine("Result: " + (
             failed > 0 || drifts.Any(d => d is { Resolved: false, Blocking: true }) ? "Failed"

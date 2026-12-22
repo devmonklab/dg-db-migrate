@@ -45,6 +45,12 @@ files do not run on an empty database, migrations still apply and the run report
 statement in one transaction. It is recorded (`executed_by` = `reconciled (...)`) only if every object it defines is then
 present and equal; missing pieces are added. Otherwise nothing changes and the run exits 4.
 
+**No reference available** (no `CREATEDB`, or an earlier file does not run on an empty database). The run says so and the drift
+counts read `not checked`, never `0`. A hand-run script can still be adopted on its own evidence: each `ADD COLUMN`, named
+`CHECK`/`UNIQUE` constraint and `CREATE INDEX` is compared with what the statement would create (probed in a temporary table
+that is rolled back), and removals are confirmed by the object being gone. Anything else that already exists, such as a table,
+a function or a foreign key, is refused as unverifiable.
+
 **Drift.** Objects the files define but the database lacks or changed:
 
 | Found | Action |
@@ -64,7 +70,7 @@ Nothing is ever dropped or truncated.
   again. Without a unique constraint, data statements duplicate rows.
 - Partitioned tables, generated non-identity columns and standalone sequences are reported, not rebuilt.
 - Enum labels, grants, ownership, comments, row-level security and policies are not repaired; most are not compared.
-- Files that change server-wide objects (roles, databases) disable the drift check.
+- Statements that change server-wide objects (roles, databases, `dblink`, `ALTER SYSTEM`) are never replayed in the reference; the rest of the file is. Any effect such a statement has inside the database is therefore not in the reference.
 - `status`, `validate` and `--dry-run` stay read-only and do not check for drift.
 
 ## Exit codes

@@ -396,4 +396,66 @@ public sealed class ReconciliationTests(PostgresFixture pg)
         Assert.Contains("Success with warnings", output, StringComparison.Ordinal);
         Assert.Equal(1, await w.HistoryCountAsync());
     }
+
+    // Fails only in the throw-away reference database, so the full schema check is unavailable while everything else runs.
+    private const string NoReference = "DO $$ BEGIN IF current_database() LIKE 'dg_migrate_ref_%' THEN RAISE EXCEPTION 'no reference'; END IF; END $$;\n";
+
+    private async Task<Workspace> WithoutReferenceAsync()
+    {
+        var w = await NewAsync();
+        w.Add("sql/0001_a.sql", NoReference + "CREATE TABLE a (id int PRIMARY KEY, name text);");
+        Assert.Equal(0, (await w.RunAsync("migrate")).Code);
+        await w.ExecAsync("INSERT INTO a VALUES (1, 'keep')");
+        return w;
+    }
+
+    [Fact]
+    public async Task Without_a_reference_a_compatible_column_is_adopted_and_its_missing_constraint_added()
+    {
+        using var w = await WithoutReferenceAsync();
+        w.Add("sql/0002_b.sql", "ALTER TABLE a ADD COLUMN age int NOT NULL DEFAULT 0, ADD CONSTRAINT ck_a_age CHECK (age >= 0);");
+        await w.ExecAsync("ALTER TABLE a ADD COLUMN age int NOT NULL DEFAULT 0");
+
+        var output = await MigrateAsync(w);
+
+        Assert.Contains("Reconciled migrations:         1", output, StringComparison.Ordinal);
+        Assert.Contains("Success with warnings", output, StringComparison.Ordinal);
+        Assert.Contains("Schema drifts detected:        not checked", output, StringComparison.Ordinal);
+        Assert.Equal(1L, await w.ScalarAsync<long>("SELECT count(*) FROM pg_constraint WHERE conname = 'ck_a_age'"));
+        Assert.Equal(2, await w.HistoryCountAsync());
+        Assert.Equal("keep", await w.ScalarAsync<string>("SELECT name FROM a"));
+    }
+
+    [Theory]
+    [InlineData("ALTER TABLE a ADD COLUMN age bigint", "ALTER TABLE a ADD COLUMN age int;", "age")]
+    [InlineData("ALTER TABLE a ADD COLUMN age int NOT NULL DEFAULT 0", "ALTER TABLE a ADD COLUMN age int;", "age")]
+    [InlineData("ALTER TABLE a ADD COLUMN age int, ADD CONSTRAINT ck_a CHECK (age > 0)", "ALTER TABLE a ADD COLUMN age int, ADD CONSTRAINT ck_a CHECK (age >= 0);", "ck_a")]
+    [InlineData("CREATE INDEX ix_a_name ON a (id)", "CREATE INDEX ix_a_name ON a (name);", "ix_a_name")]
+    [InlineData("CREATE TABLE b (id int)", "CREATE TABLE b (id int, extra int);", "CREATE TABLE b")]
+    public async Task Without_a_reference_a_different_or_unverifiable_object_is_refused_and_nothing_recorded(string manual, string script, string expected)
+    {
+        using var w = await WithoutReferenceAsync();
+        w.Add("sql/0002_b.sql", script);
+        await w.ExecAsync(manual);
+
+        var output = await MigrateAsync(w, 4);
+
+        Assert.Contains("cannot be verified on their own", output, StringComparison.Ordinal);
+        Assert.Contains(expected, output, StringComparison.Ordinal);
+        Assert.Equal(1, await w.HistoryCountAsync());
+        Assert.Equal("keep", await w.ScalarAsync<string>("SELECT name FROM a"));
+    }
+
+    [Fact]
+    public async Task Without_a_reference_a_compatible_existing_index_is_adopted()
+    {
+        using var w = await WithoutReferenceAsync();
+        w.Add("sql/0002_b.sql", "CREATE UNIQUE INDEX ux_a_name ON a (lower(name)) WHERE name IS NOT NULL;");
+        await w.ExecAsync("CREATE UNIQUE INDEX ux_a_name ON a (lower(name)) WHERE name IS NOT NULL");
+
+        var output = await MigrateAsync(w);
+
+        Assert.Contains("Reconciled migrations:         1", output, StringComparison.Ordinal);
+        Assert.Equal(2, await w.HistoryCountAsync());
+    }
 }
